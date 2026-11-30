@@ -12,7 +12,7 @@ BEGIN;
 
 INSERT INTO tenants (id, name, slug, status)
 VALUES (
-  '00000000-0000-0000-0000-000000000001',
+  '3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
   'Tenant Demo',
   'tenant-demo',
   'active'
@@ -21,7 +21,7 @@ ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO admin_users (tenant_id, email, full_name, role, password_hash)
 VALUES (
-  '00000000-0000-0000-0000-000000000001',
+  '3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
   'owner@empresa.com',
   'Owner Demo',
   'owner',

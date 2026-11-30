@@ -69,6 +69,23 @@ psql -d iam_db -f fase-2-iam-jwt/001_add_auth_to_admin_users.sql
 > Si se usa el pooler de Neon, ejecutar `set_config('app.tenant_id', ..., true)`
 > dentro de `BEGIN ... COMMIT` para que el contexto no se filtre entre peticiones.
 
+> El servicio valida el `tenant_id` del JWT con `z.string().uuid()`. El seed usa
+> `3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d` (UUID v4). No usar IDs como
+> `00000000-0000-0000-0000-000000000001`: el login emite token, pero `/auth/me`,
+> `/auth/refresh` y `/protected/tenant` devuelven 401.
+
+### Verificación realizada
+
+Con el servicio apuntando a `iam_db` y conectado como `usr_app`:
+
+| Endpoint | Resultado |
+|---|---|
+| `GET /api/health` | `200 {"status":"ok","database":"connected"}` |
+| `POST /api/auth/login` | `200` con `accessToken` y `refreshToken` |
+| `GET /api/auth/me` | `200` con el usuario del tenant |
+| `POST /api/auth/refresh` | `200` con token nuevo |
+| `GET /api/protected/tenant` | `200` con `current_user = usr_app` y el `app.tenant_id` correcto |
+
 ## Base 3 — `fase-2-mongodb` (MongoDB Atlas M0)
 
 - Base: `microcredenciales_nosql`.
