@@ -148,10 +148,62 @@ El worker lee `NEON_DATABASE_URL` y `MONGODB_URI` desde `../.env`. Se conecta a
 Neon con `neondb_owner` (el dueño omite RLS, correcto para un servicio de
 infraestructura) y a Atlas con el usuario de la app.
 
-## Pendiente de conciliación con el informe del compañero
+## Capa de seguridad Fase 2 (aplicada)
 
-El informe menciona elementos que **no están en los scripts actuales**: tabla
-`bitacora_auditoria` (aquí se llama `audit_log`), política RLS
-`pol_tenant_aislamiento` en 23 tablas, extensión `pgcrypto`, 37 triggers,
-4 roles y `set_config('app.clave_cifrado', ...)`. Confirmar con el equipo si esos
-elementos viven en otro DDL que aún no se subió.
+`ProyectoF2_Tessera.sql` se reconstruyó desde el Reporte Fase 2 y se aplicó primero
+en `microcredenciales_equipo_test` y después en `microcredenciales_equipo`.
+
+```bash
+cd fase-2-seguridad
+node deploy.mjs --prepare-test
+node verify.mjs --target microcredenciales_equipo_test --tests
+node deploy.mjs --apply --target microcredenciales_equipo --confirm-real
+node verify.mjs --target microcredenciales_equipo --confirm-real
+```
+
+El deploy genera las contraseñas ausentes en `../.env` y sustituye los marcadores
+`__USR_*_PASSWORD__`. `usr_app` se reutiliza del servicio IAM para no cambiar su
+password. El SQL renderizado queda en `fase-2-seguridad/.rendered.sql` (ignorado).
+
+Verificación final en producción:
+
+| Elemento | Resultado |
+|---|---|
+| `pol_tenant_aislamiento` | 23 |
+| `trg_tc_*` | 29 |
+| `trg_bit_*` | 6 |
+| `trg_cifra_email` + `trg_una_correcta` | 2 |
+| Triggers del informe | 37 |
+| Triggers de sincronización | 2 |
+| Total `pg_trigger` | 39 = 37 + 2 de integración |
+| `pgcrypto`, `email_cifrado`, `bitacora_auditoria`, `vw_learners_publico` | presentes |
+| Roles NOLOGIN / usuarios LOGIN | 4 / 4 |
+
+Pruebas A1–C1, D1, D2, E1 y F1 pasaron en la base copia. D2 devuelve
+`permission denied for function fn_descifra_email`, coherente con que solo
+`rol_admin` tiene `EXECUTE`.
+
+El backend de la plataforma debe conectarse como `usr_app` (miembro de
+`rol_app`), nunca como el dueño, y por petición:
+
+```sql
+BEGIN;
+SELECT set_config('app.tenant_id', $1, true);
+SELECT set_config('app.clave_cifrado', $2, true); -- solo al insertar/actualizar learners.email
+-- consultas
+COMMIT;
+```
+
+## Bitácora de decisiones: quién es dueño de qué
+
+| Entidad | Dueño de escritura | Las demás bases |
+|---|---|---|
+| `tenants`, `courses`, `enrollments` | PostgreSQL (`microcredenciales_equipo`) | Referenciadas por `tenant_id` / `registration_uuid` |
+| `audit_log`, `media_assets` | PostgreSQL | Réplica 1:1 en `audit_details` / `media_metadata` de Atlas |
+| `xapi_statements`, `player_telemetry` | MongoDB | No tienen tabla destino en PostgreSQL |
+| `admin_users`, `learners`, `credentials` | PostgreSQL | No se copian a Atlas |
+| `iam_db` | Servicio IAM | Base independiente; no se mezcla con la plataforma |
+
+La relación PostgreSQL ↔ MongoDB es lógica por claves compartidas, sin llaves
+foráneas físicas entre bases. No se requiere sincronización Atlas → Neon: no
+existe tabla relacional destino para xAPI ni telemetría.

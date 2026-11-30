@@ -4,3 +4,4 @@
 node_modules/
 *.log
 .DS_Store
+fase-2-seguridad/.rendered.sql
