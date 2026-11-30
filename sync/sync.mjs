@@ -30,11 +30,16 @@ const batchSize = 100;
 if (!process.env.NEON_DATABASE_URL) throw new Error('Falta NEON_DATABASE_URL en ../.env');
 if (!process.env.MONGODB_URI) throw new Error('Falta MONGODB_URI en ../.env');
 
-const sql = new pg.Client({
-  connectionString: process.env.NEON_DATABASE_URL,
-  connectionTimeoutMillis: 20000,
-});
 const mongo = new MongoClient(process.env.MONGODB_URI);
+
+// Neon puede cerrar conexiones inactivas (ECONNRESET). Cada lote abre una
+// conexión PG nueva y la cierra al terminar: un reset nunca tumba el worker.
+function newSqlClient() {
+  return new pg.Client({
+    connectionString: process.env.NEON_DATABASE_URL,
+    connectionTimeoutMillis: 20000,
+  });
+}
 
 const auditCol = () => mongo.db(process.env.MONGODB_DB || 'microcredenciales_nosql').collection('audit_details');
 const mediaCol = () => mongo.db(process.env.MONGODB_DB || 'microcredenciales_nosql').collection('media_metadata');
@@ -80,13 +85,13 @@ function toMediaDoc(row) {
   return doc;
 }
 
-async function currentRow(entity, id) {
+async function currentRow(client, entity, id) {
   const table = entity === 'audit_log' ? 'audit_log' : 'media_assets';
-  const { rows } = await sql.query(`SELECT * FROM public.${table} WHERE id = $1`, [id]);
+  const { rows } = await client.query(`SELECT * FROM public.${table} WHERE id = $1`, [id]);
   return rows[0];
 }
 
-async function applyEvent(event) {
+async function applyEvent(client, event) {
   const { entity, entity_id: id, op } = event;
 
   if (entity === 'audit_log') {
@@ -95,7 +100,7 @@ async function applyEvent(event) {
       await auditCol().deleteOne(filter);
       return;
     }
-    const row = await currentRow(entity, id);
+    const row = await currentRow(client, entity, id);
     if (!row) {
       await auditCol().deleteOne(filter);
       return;
@@ -109,7 +114,7 @@ async function applyEvent(event) {
     await mediaCol().deleteOne(filter);
     return;
   }
-  const row = await currentRow(entity, id);
+  const row = await currentRow(client, entity, id);
   if (!row) {
     await mediaCol().deleteOne(filter);
     return;
@@ -118,9 +123,12 @@ async function applyEvent(event) {
 }
 
 async function processBatch() {
-  await sql.query('BEGIN');
+  const client = newSqlClient();
+  await client.connect();
   try {
-    const { rows: events } = await sql.query(
+    await client.query('BEGIN');
+
+    const { rows: events } = await client.query(
       `SELECT id, entity, entity_id, op
          FROM public.sync_outbox
         WHERE synced_at IS NULL
@@ -131,22 +139,24 @@ async function processBatch() {
     );
 
     for (const event of events) {
-      await applyEvent(event);
+      await applyEvent(client, event);
     }
 
     if (events.length) {
       const ids = events.map((e) => e.id);
-      await sql.query(
+      await client.query(
         'UPDATE public.sync_outbox SET synced_at = now() WHERE id = ANY($1::bigint[])',
         [ids],
       );
     }
 
-    await sql.query('COMMIT');
+    await client.query('COMMIT');
     return events.length;
   } catch (error) {
-    await sql.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     throw error;
+  } finally {
+    await client.end().catch(() => {});
   }
 }
 
@@ -167,9 +177,8 @@ async function tick() {
 }
 
 async function main() {
-  await sql.connect();
   await mongo.connect();
-  console.log('[sync] conectado a Neon y Atlas');
+  console.log('[sync] conectado a Atlas; Neon se conecta por lote');
 
   if (once) {
     const n = await processBatch();
@@ -198,6 +207,5 @@ main()
     process.exitCode = 1;
   })
   .finally(async () => {
-    await sql.end().catch(() => {});
     await mongo.close().catch(() => {});
   });
