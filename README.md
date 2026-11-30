@@ -12,6 +12,13 @@ Plataformas recomendadas (según el análisis del equipo):
 | Documental (Fase 2) | MongoDB 7 | MongoDB Atlas M0 | `microcredenciales_nosql` |
 | Binarios (Fase 3) | S3 compatible | Cloudflare R2 / Supabase Storage | buckets de medios |
 
+## Dónde poner las credenciales
+
+En este repositorio, en `C:\bases-datos-tessera\.env` (copiando `.env.example`).
+Ese archivo está ignorado por git y es el único que se lee para desplegar las BDs.
+**No** pegar estas credenciales en `C:\iam-jwt-service\.env`: ahí solo van las
+variables de ejecución del servicio IAM (`DATABASE_URL`, claves JWT, etc.).
+
 ## Estructura
 
 ```text
