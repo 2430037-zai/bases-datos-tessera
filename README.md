@@ -148,6 +148,30 @@ El worker lee `NEON_DATABASE_URL` y `MONGODB_URI` desde `../.env`. Se conecta a
 Neon con `neondb_owner` (el dueño omite RLS, correcto para un servicio de
 infraestructura) y a Atlas con el usuario de la app.
 
+### Datos demo y verificación
+
+```bash
+cd sync && node seed_demo.mjs
+```
+
+El script inserta/actualiza un tenant, un `audit_log` y un `media_assets` en Neon,
+espera al worker y verifica los documentos en Atlas:
+
+| Neon | MongoDB | Filtro en Atlas |
+|---|---|---|
+| `tenant 11111111-1111-4111-8111-111111111111` | — | — |
+| `audit_log cafebabe-cafe-4abe-8abe-cafebabecafe` | `audit_details` | `{ "audit_log_id": "cafebabe-cafe-4abe-8abe-cafebabecafe" }` |
+| `media_assets feedface-feed-4eed-8eed-feedfacefeed` | `media_metadata` | `{ "media_asset_id": "feedface-feed-4eed-8eed-feedfacefeed" }` |
+
+Resultado esperado:
+
+```text
+DEMO_AUDIT_SYNC=OK
+DEMO_MEDIA_SYNC=OK
+```
+
+Los datos demo quedan guardados; el script es idempotente y puede repetirse.
+
 ## Capa de seguridad Fase 2 (aplicada)
 
 `ProyectoF2_Tessera.sql` se reconstruyó desde el Reporte Fase 2 y se aplicó primero
