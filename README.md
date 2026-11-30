@@ -1,48 +1,50 @@
 # bases-datos-tessera
 
-Repositorio de consulta con los **DDL separados** de las dos bases relacionales del proyecto integrador Tessera.
-Cada carpeta es una base de datos distinta: no se deben mezclar sus scripts.
+Scripts de creación de las bases del proyecto integrador Tessera. Cada carpeta es una
+base de datos distinta y sus scripts **no se mezclan**.
+
+Plataformas recomendadas (según el análisis del equipo):
+
+| Capa | Motor | Plataforma | Base |
+|---|---|---|---|
+| Relacional (Fase 1) | PostgreSQL 15+ | Neon (Free) | `microcredenciales_equipo` |
+| Relacional (Fase 2 / IAM) | PostgreSQL 15+ | Neon (Free) | `iam_db` |
+| Documental (Fase 2) | MongoDB 7 | MongoDB Atlas M0 | `microcredenciales_nosql` |
+| Binarios (Fase 3) | S3 compatible | Cloudflare R2 / Supabase Storage | buckets de medios |
 
 ## Estructura
 
 ```text
 bases-datos-tessera/
 ├── fase-1-tessera/
-│   └── Tessera.sql                 # 23 tablas + vistas + auth_find_admin (Fase 1)
-└── fase-2-iam-jwt/
-    ├── 000_init_schema.sql         # Esquema completo del servicio IAM (tenants + admin_users + RLS)
-    ├── 001_add_auth_to_admin_users.sql  # Migración para bases creadas con el DDL de Fase 1
-    └── 003_seed_dev.sql            # Datos de prueba (solo desarrollo)
+│   └── Tessera.sql                       # 23 tablas + 2 vistas + auth_find_admin
+├── fase-2-iam-jwt/
+│   ├── 000_init_schema.sql               # tenants + admin_users + RLS
+│   ├── 001_add_auth_to_admin_users.sql   # migración para bases creadas en Fase 1
+│   └── 003_seed_dev.sql                  # datos de prueba (solo desarrollo)
+└── fase-2-mongodb/
+    └── Tessera_MongoDB.js                # mongosh: 4 colecciones + 8 índices + ejemplos
 ```
 
-## Base 1 — `fase-1-tessera` (Fase 1)
+## Base 1 — `fase-1-tessera` (PostgreSQL / Neon)
 
-- Gestor: PostgreSQL 15+ (Neon, DBaaS serverless).
-- Base sugerida: `microcredenciales_equipo`.
-- Contenido: 23 tablas de la plataforma PaaS de microcredenciales verificables
-  (tenants, admin_users, learners, emisores, llaves, medios, cursos, exámenes,
-  cmi5, credenciales Open Badges, bitácora, etc.).
-- Vistas derivadas: `v_attempt_item_results`, `v_assessment_attempt_results`.
-- Incluye `auth_find_admin` como función `SECURITY DEFINER` para el login.
-- `xapi_statements` (LRS) **no** está aquí: vive en MongoDB (Fase 2).
-
-Ejecución:
+- 23 tablas normalizadas en 3FN, 2 vistas con `security_invoker`, función
+  `auth_find_admin` como `SECURITY DEFINER`.
+- Incluye: tenants, admin_users, learners, issuer_profiles, signing_keys,
+  media_assets, courses, assessments, questions, cmi5, badge_definitions,
+  enrollments, credentials, audit_log, etc.
+- `xapi_statements` **no** está aquí: vive en MongoDB.
 
 ```bash
 createdb microcredenciales_equipo
 psql -d microcredenciales_equipo -f fase-1-tessera/Tessera.sql
 ```
 
-## Base 2 — `fase-2-iam-jwt` (Fase 2)
+## Base 2 — `fase-2-iam-jwt` (PostgreSQL / Neon)
 
-- Gestor: PostgreSQL 15+ (docker-compose del repo `iam-jwt-service`).
-- Base sugerida: `iam_db`.
-- Contenido: esquema de identidad y acceso del servicio IAM JWT:
-  `tenants`, `admin_users`, `password_hash` argon2id, `auth_find_admin`,
-  Row Level Security por `app.tenant_id`.
-- El código del servicio está en <https://github.com/2430037-zai/iam-jwt-service>.
-
-Ejecución (base nueva):
+- Servicio IAM JWT: `tenants`, `admin_users`, `password_hash` argon2id,
+  `auth_find_admin` y RLS por `app.tenant_id`.
+- Código: <https://github.com/2430037-zai/iam-jwt-service>.
 
 ```bash
 psql -d iam_db -f fase-2-iam-jwt/000_init_schema.sql
@@ -55,13 +57,49 @@ Si la base ya venía del DDL de Fase 1, aplicar en su lugar:
 psql -d iam_db -f fase-2-iam-jwt/001_add_auth_to_admin_users.sql
 ```
 
-> Nota: en PostgreSQL el dueño de la tabla y los superusuarios no están sujetos a RLS.
-> Para que las políticas se apliquen, la aplicación debe conectarse con un rol no dueño
-> (por ejemplo `iam_app`). Ver la nota de seguridad al final de `000_init_schema.sql`.
+> En PostgreSQL el dueño y los superusuarios no están sujetos a RLS. Conectar el
+> backend con un rol no dueño (`usr_app`, miembro de `rol_app`), nunca con el dueño.
+> Si se usa el pooler de Neon, ejecutar `set_config('app.tenant_id', ..., true)`
+> dentro de `BEGIN ... COMMIT` para que el contexto no se filtre entre peticiones.
 
-## Relación entre ambas
+## Base 3 — `fase-2-mongodb` (MongoDB Atlas M0)
 
-Ambas bases comparten el concepto `tenant` y la tabla `admin_users`, pero son
-**independientes y desplegables por separado**. La Fase 1 provee el modelo de
-negocio de la plataforma; la Fase 2 provee autenticación/autorización (JWT EdDSA,
-RBAC, argon2id y RLS) para el servicio `iam-jwt-service`.
+- Base: `microcredenciales_nosql`.
+- 4 colecciones con validadores `$jsonSchema` estrictos:
+  `xapi_statements`, `player_telemetry`, `audit_details`, `media_metadata`.
+- 8 índices (3 únicos + 5 compuestos) y documentos de ejemplo.
+
+```bash
+mongosh "mongodb+srv://<usuario>:<password>@<cluster>.mongodb.net/microcredenciales_nosql" \
+  --file fase-2-mongodb/Tessera_MongoDB.js
+```
+
+En Atlas crear un usuario exclusivo de la app con permisos de lectura/escritura
+solo sobre `microcredenciales_nosql`, y configurar la lista de IP.
+
+## ¿Están "conectadas" entre sí?
+
+**No hay replicación ni sincronización automática.** Son servicios independientes
+(coincide con el diseño desacoplado del informe del equipo). La relación es
+**lógica**, mediante claves compartidas:
+
+| PostgreSQL | MongoDB |
+|---|---|
+| `tenants.id` | `tenant_id` |
+| `enrollments.registration_uuid` | `registration_uuid` |
+| `assignable_units.id` | `au_id` |
+| `audit_log.id` | `audit_log_id` |
+| `media_assets.id` | `media_asset_id` |
+
+Por lo tanto: **si modificas un registro en PostgreSQL, MongoDB no cambia solo**.
+El backend de la Fase 3 es el que debe mantener la coherencia (escritura dual o un
+servicio de sincronización). Si necesitas propagación automática, hay que añadirla
+explícitamente (CDC / change streams).
+
+## Pendiente de conciliación con el informe del compañero
+
+El informe menciona elementos que **no están en los scripts actuales**: tabla
+`bitacora_auditoria` (aquí se llama `audit_log`), política RLS
+`pol_tenant_aislamiento` en 23 tablas, extensión `pgcrypto`, 37 triggers,
+4 roles y `set_config('app.clave_cifrado', ...)`. Confirmar con el equipo si esos
+elementos viven en otro DDL que aún no se subió.
