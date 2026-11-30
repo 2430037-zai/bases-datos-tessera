@@ -103,22 +103,50 @@ solo sobre `microcredenciales_nosql`, y configurar la lista de IP.
 
 ## ¿Están "conectadas" entre sí?
 
-**No hay replicación ni sincronización automática.** Son servicios independientes
-(coincide con el diseño desacoplado del informe del equipo). La relación es
-**lógica**, mediante claves compartidas:
+Sí, para las dos relaciones **1:1** hay sincronización automática
+**PostgreSQL → MongoDB** mediante un *outbox* y un worker:
+
+| PostgreSQL (`microcredenciales_equipo`) | MongoDB (`microcredenciales_nosql`) |
+|---|---|
+| `audit_log.id` | `audit_log_id` en `audit_details` |
+| `media_assets.id` | `media_asset_id` en `media_metadata` |
+
+Un `INSERT`, `UPDATE` o `DELETE` en esas tablas de PostgreSQL dispara un trigger
+que escribe en `public.sync_outbox`. El worker `sync/sync.mjs` consume la cola y
+aplica `updateOne`/`deleteOne` en Atlas. Es idempotente: si se cae a mitad, al
+reiniciar vuelve a aplicar el evento sin duplicar documentos.
+
+Las demás claves siguen siendo relación **lógica**, no replicación:
 
 | PostgreSQL | MongoDB |
 |---|---|
 | `tenants.id` | `tenant_id` |
 | `enrollments.registration_uuid` | `registration_uuid` |
 | `assignable_units.id` | `au_id` |
-| `audit_log.id` | `audit_log_id` |
-| `media_assets.id` | `media_asset_id` |
 
-Por lo tanto: **si modificas un registro en PostgreSQL, MongoDB no cambia solo**.
-El backend de la Fase 3 es el que debe mantener la coherencia (escritura dual o un
-servicio de sincronización). Si necesitas propagación automática, hay que añadirla
-explícitamente (CDC / change streams).
+`xapi_statements` y `player_telemetry` son **nativos de MongoDB**: no tienen tabla
+contraparte en PostgreSQL, por eso no se sincronizan de vuelta. El backend de Fase 3
+debe escribirlos directamente en Atlas.
+
+### Instalar y ejecutar la sincronización
+
+```bash
+# 1. Aplicar el outbox y los triggers en Neon (una sola vez)
+psql "$NEON_DATABASE_URL" -f sync/001_sync_outbox.sql
+
+# 2. Instalar dependencias
+cd sync && npm install
+
+# 3. Probar un lote
+node sync.mjs --once
+
+# 4. Dejarlo corriendo
+node sync.mjs
+```
+
+El worker lee `NEON_DATABASE_URL` y `MONGODB_URI` desde `../.env`. Se conecta a
+Neon con `neondb_owner` (el dueño omite RLS, correcto para un servicio de
+infraestructura) y a Atlas con el usuario de la app.
 
 ## Pendiente de conciliación con el informe del compañero
 

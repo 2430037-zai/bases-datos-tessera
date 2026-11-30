@@ -1,0 +1,16 @@
+{
+  "name": "tessera-db-sync",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sincroniza audit_log y media_assets de Neon hacia MongoDB Atlas",
+  "scripts": {
+    "once": "node sync.mjs --once",
+    "start": "node sync.mjs"
+  },
+  "dependencies": {
+    "dotenv": "^16.6.1",
+    "mongodb": "^6.20.0",
+    "pg": "^8.23.1"
+  }
+}
